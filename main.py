@@ -1,27 +1,83 @@
+import logging
 import re
+import time
+from collections import defaultdict
 
-from fastapi import Body, Depends, FastAPI, HTTPException
+from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, SQLModel, select
 
 from database import engine, get_session
+from db import execute, init_db, query
 from models import Product
+
+logger = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="Ceramics Production API")
 
+# Крок 17: CORS лише для власних адрес
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
+# Крок 18: заголовки безпеки
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    if request.url.path not in ("/docs", "/redoc", "/openapi.json"):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'"
+        )
+    return response
+
+
+# Крок 19: обмеження частоти запитів (30 на хвилину з однієї адреси)
+REQUESTS: dict[str, list[float]] = defaultdict(list)
+LIMIT = 30
+WINDOW = 60
+
+
+@app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    if request.url.path.startswith("/api"):
+        ip = request.client.host if request.client else "unknown"
+        now = time.time()
+        recent = [t for t in REQUESTS[ip] if now - t < WINDOW]
+        if len(recent) >= LIMIT:
+            REQUESTS[ip] = recent
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Забагато запитів, спробуйте за хвилину"},
+            )
+        recent.append(now)
+        REQUESTS[ip] = recent
+    return await call_next(request)
+
+
+# Крок 20: коротка відповідь замість трасування стека
+@app.exception_handler(Exception)
+async def internal_error_handler(request: Request, exc: Exception):
+    logger.exception("Необроблена помилка")
+    return JSONResponse(
+        status_code=500, content={"detail": "Внутрішня помилка сервера"}
+    )
+
+
 @app.on_event("startup")
 def startup():
     SQLModel.metadata.create_all(engine)
+    init_db()
 
 
 # БАЗА
@@ -91,38 +147,11 @@ def delete_product(product_id: int, session: Session = Depends(get_session)):  #
     return {"message": f"Виріб з ID {product_id} успішно видалено"}
 
 
-# СТОРІНКА
+# СТОРІНКА (SQLite, лаба №7)
 
-items: list[dict] = [
-    {
-        "id": 1,
-        "title": "Глечик",
-        "type": "Майоліка",
-        "year": 2024,
-        "price": 450,
-        "purpose": "побутове",
-        "isTypical": True,
-    },
-    {
-        "id": 2,
-        "title": "Ваза",
-        "type": "Теракота",
-        "year": 2025,
-        "price": 1200,
-        "purpose": "декоративне",
-        "isTypical": False,
-    },
-    {
-        "id": 3,
-        "title": "Високовольтний ізолятор",
-        "type": "Технічна кераміка",
-        "year": 2026,
-        "price": 850,
-        "purpose": "технічне",
-        "isTypical": True,
-    },
-]
-next_id = 1
+
+def current_user(request: Request) -> str:
+    return request.headers.get("X-User", "anonymous")
 
 
 def validate_item(data: dict) -> str | None:
@@ -130,77 +159,74 @@ def validate_item(data: dict) -> str | None:
     year, price = data.get("year"), data.get("price")
     purpose, is_typical = data.get("purpose"), data.get("isTypical")
 
-    if not isinstance(title, str) or not title.strip():
-        return "Вкажіть назву виробу"
-    if not isinstance(type_, str) or not type_.strip():
-        return "Вкажіть тип кераміки"
+    if not isinstance(title, str) or not title.strip() or len(title) > 100:
+        return "Назва обов'язкова, до 100 символів"
+    if not isinstance(type_, str) or not type_.strip() or len(type_) > 50:
+        return "Тип обов'язковий, до 50 символів"
     if isinstance(year, bool) or not isinstance(year, int):
         return "Рік має бути цілим числом"
     if not 1900 <= year <= 2026:
-        return "Некоректний рік"
+        return "Рік: від 1900 до 2026"
     if isinstance(price, bool) or not isinstance(price, (int, float)):
         return "Ціна має бути числом"
-    if price <= 0:
-        return "Ціна має бути більшою за 0"
-    if not isinstance(purpose, str) or not purpose.strip():
-        return "Вкажіть призначення"
+    if not 0 < price <= 1_000_000:
+        return "Ціна: більше 0 і не більше 1 000 000"
+    if purpose not in ("побутове", "декоративне", "технічне"):
+        return "Призначення: побутове, декоративне або технічне"
     if not isinstance(is_typical, bool):
-        return "Некоректне значення isTypical"
+        return "isTypical має бути true або false"
+    # Крок 14 (XSS): відхиляємо кутові дужки
+    if any(ch in text for text in (title, type_) for ch in "<>"):
+        return "Недопустимі символи в тексті"
     return None
 
 
 @app.get("/api/items", tags=["Сторінка"])
 def list_items():
-    return items
+    return query("SELECT * FROM items")
 
 
 @app.post("/api/items", status_code=201, tags=["Сторінка"])
-def add_item(payload: dict = Body(...)):  # noqa: B008
-    global next_id
-    error = validate_item(payload)
+def add_item(request: Request, payload: dict = Body(...)):  # noqa: B008
+    error = validate_item(payload)  # крок 13
     if error:
         raise HTTPException(status_code=400, detail=error)
 
-    item = {
-        "id": next_id,
-        "title": payload["title"].strip(),
-        "type": payload["type"].strip(),
-        "year": payload["year"],
-        "price": payload["price"],
-        "purpose": payload["purpose"],
-        "isTypical": payload["isTypical"],
-    }
-    next_id += 1
-    items.append(item)
-    return item
+    # Крок 15: поля перелічені явно, зайві з тіла ігноруються
+    new_id, _ = execute(
+        "INSERT INTO items (title, type, year, price, purpose, isTypical, owner) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            payload["title"].strip(),
+            payload["type"].strip(),
+            payload["year"],
+            payload["price"],
+            payload["purpose"],
+            1 if payload["isTypical"] else 0,
+            current_user(request),
+        ),
+    )
+    return query("SELECT * FROM items WHERE id = ?", (new_id,))[0]
 
 
 @app.delete("/api/items/{item_id}", tags=["Сторінка"])
-def remove_item(item_id: int):
-    for index, item in enumerate(items):
-        if item["id"] == item_id:
-            return items.pop(index)
-    raise HTTPException(status_code=404, detail="Запис не знайдено")
+def remove_item(item_id: int, request: Request):
+    rows = query("SELECT * FROM items WHERE id = ?", (item_id,))
+    if not rows:
+        raise HTTPException(status_code=404, detail="Запис не знайдено")
+    # Крок 16: контроль доступу
+    if rows[0]["owner"] != current_user(request):
+        raise HTTPException(
+            status_code=403, detail="Немає прав на видалення цього запису"
+        )
+    execute("DELETE FROM items WHERE id = ?", (item_id,))
+    return {"ok": True}
 
-app.mount("/", StaticFiles(directory="dist", html=True), name="dist")
+
+@app.get("/api/search", tags=["Сторінка"])
+def search_items(q: str = ""):
+    # Крок 12: параметризований запит
+    return query("SELECT * FROM items WHERE title LIKE ?", ("%" + q + "%",))
 
 
-# http://127.0.0.1:8000/docs
-
-# {
-#   "id": 1,
-#   "name": "Керамічна чашка ручної роботи",
-#   "sku": "SKU-1001",
-#   "price": 350.0,
-#   "stock_quantity": 15,
-#   "category_id": 1
-# }
-
-# {
-#   "title": "Тестова чашка",
-#   "type": "Майоліка",
-#   "year": 2025,
-#   "price": 300,
-#   "purpose": "побутове",
-#   "isTypical": true
-# }
+app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

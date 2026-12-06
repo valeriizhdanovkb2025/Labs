@@ -1,4 +1,5 @@
 const API_URL = '/api/items';
+const USER = 'KB-210-12';
 
 const tbody = document.querySelector('#catalog-body');
 const form = document.querySelector('.form');
@@ -63,9 +64,15 @@ async function loadItems() {
 // DELETE: видалення запису
 async function deleteItem(id) {
     try {
-        const response = await fetch(API_URL + '/' + id, { method: 'DELETE' });
+        const response = await fetch(API_URL + '/' + id, {
+            method: 'DELETE',
+            headers: { 'X-User': USER }
+        });
         if (!response.ok) {
-            throw new Error('HTTP ' + response.status);
+            const data = await response.json().catch(() => ({}));
+            const text = typeof data.detail === 'string' ? data.detail : 'Не вдалося видалити запис';
+            showMessage('Помилка: ' + text, 'red');
+            return;
         }
         showMessage('Запис видалено.', 'green');
         await loadItems();
@@ -111,12 +118,12 @@ form.addEventListener('submit', async function (event) {
     try {
         const response = await fetch(API_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-User': USER },
             body: JSON.stringify(newItem)
         });
 
         if (!response.ok) {
-            const data = await response.json();
+            const data = await response.json().catch(() => ({}));
             const text = typeof data.detail === 'string' ? data.detail : 'Некоректні дані';
             showMessage('Помилка: ' + text, 'red');
             return;

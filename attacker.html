@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="uk">
+  <head><meta charset="UTF-8"><title>Стороння сторінка</title></head>
+  <body>
+    <h1>Стороння сторінка</h1>
+    <pre id="out"></pre>
+    <script>
+      fetch('http://127.0.0.1:8000/api/items')
+        .then(r => r.json())
+        .then(data => {
+          document.getElementById('out').textContent = JSON.stringify(data, null, 2);
+        })
+        .catch(e => {
+          document.getElementById('out').textContent = 'Помилка: ' + e;
+        });
+    </script>
+  </body>
+</html>

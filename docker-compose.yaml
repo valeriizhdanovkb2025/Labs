@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   web:
     build: .
@@ -7,3 +5,10 @@ services:
       - "8000:8000"
     environment:
       - DATABASE_URL=sqlite:///./ceramics.db
+      - ITEMS_DB=data/data.db
+    volumes:
+      - ./data:/app/data
+      - ./frontend:/app/frontend
+      - ./main.py:/app/main.py
+      - ./db.py:/app/db.py
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
