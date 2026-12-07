@@ -17,7 +17,7 @@ logger = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="Ceramics Production API")
 
-# Крок 17: CORS лише для власних адрес
+#17: CORS лише для власних адрес
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
@@ -27,7 +27,7 @@ app.add_middleware(
 )
 
 
-# Крок 18: заголовки безпеки
+#18: заголовки безпеки
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -42,7 +42,7 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-# Крок 19: обмеження частоти запитів (30 на хвилину з однієї адреси)
+#19: обмеження частоти запитів (30 на хвилину з однієї адреси)
 REQUESTS: dict[str, list[float]] = defaultdict(list)
 LIMIT = 30
 WINDOW = 60
@@ -65,7 +65,7 @@ async def rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
-# Крок 20: коротка відповідь замість трасування стека
+#20: коротка відповідь замість трасування стека
 @app.exception_handler(Exception)
 async def internal_error_handler(request: Request, exc: Exception):
     logger.exception("Необроблена помилка")
@@ -147,7 +147,7 @@ def delete_product(product_id: int, session: Session = Depends(get_session)):  #
     return {"message": f"Виріб з ID {product_id} успішно видалено"}
 
 
-# СТОРІНКА (SQLite, лаба №7)
+# СТОРІНКА
 
 
 def current_user(request: Request) -> str:
@@ -192,7 +192,7 @@ def add_item(request: Request, payload: dict = Body(...)):  # noqa: B008
     if error:
         raise HTTPException(status_code=400, detail=error)
 
-    # Крок 15: поля перелічені явно, зайві з тіла ігноруються
+    #15: поля перелічені явно, зайві з тіла ігноруються
     new_id, _ = execute(
         "INSERT INTO items (title, type, year, price, purpose, isTypical, owner) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -214,7 +214,7 @@ def remove_item(item_id: int, request: Request):
     rows = query("SELECT * FROM items WHERE id = ?", (item_id,))
     if not rows:
         raise HTTPException(status_code=404, detail="Запис не знайдено")
-    # Крок 16: контроль доступу
+    #16: контроль доступу
     if rows[0]["owner"] != current_user(request):
         raise HTTPException(
             status_code=403, detail="Немає прав на видалення цього запису"
@@ -225,7 +225,7 @@ def remove_item(item_id: int, request: Request):
 
 @app.get("/api/search", tags=["Сторінка"])
 def search_items(q: str = ""):
-    # Крок 12: параметризований запит
+    #12: параметризований запит
     return query("SELECT * FROM items WHERE title LIKE ?", ("%" + q + "%",))
 
 
